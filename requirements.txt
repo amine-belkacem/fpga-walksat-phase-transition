@@ -1,0 +1,6 @@
+# Versions I develop and test with (Python 3.12).
+cocotb==2.1.0
+pytest==9.2.0
+python-sat==1.9.dev24
+numpy==2.5.5
+matplotlib==3.11.2
