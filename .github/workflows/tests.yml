@@ -31,6 +31,13 @@ jobs:
           pip install -r requirements.txt
           ghdl --version
 
+      # SATLIB instances are fetched, not committed (no redistribution licence).
+      # gcc comes with the runner; the C solver is compiled by the tests.
+      - name: Fetch SATLIB benchmarks
+        run: |
+          python scripts/fetch_satlib.py uf20-91 uf50-218
+          gcc --version | head -1
+
       # Python tests and cocotb testbenches in one run. A missing simulator
       # makes the RTL tests fail, they are never skipped.
       - name: Run tests

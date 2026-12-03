@@ -62,6 +62,17 @@ def clause_count(num_vars: int, alpha: float) -> int:
     return math.floor(alpha * num_vars + 0.5 + 1e-9)
 
 
+def instance_seed(num_vars: int, alpha: float, index: int) -> int:
+    """Seed of instance `index` at (n, alpha), readable in decimal.
+
+    seed = 1_000_000 n + 1000 round(100 alpha) + index, e.g. n=200, alpha=4.26,
+    index 37 -> 200_426_037. Unique as long as index < 1000 and alpha < 10.
+    """
+    if not 0 <= index < 1000 or not 0 < alpha < 10 or num_vars <= 0:
+        raise ValueError("need 0 <= index < 1000, 0 < alpha < 10, num_vars > 0")
+    return 1_000_000 * num_vars + 1000 * round(100 * alpha) + index
+
+
 def random_ksat(num_vars: int, num_clauses: int, k: int = 3, seed: int = 0) -> CNF:
     if k < 1 or k > num_vars:
         raise ValueError(f"need 1 <= k <= num_vars, got k={k}, num_vars={num_vars}")
