@@ -5,6 +5,11 @@
  * Literal indexing: variable v (1-based) has literal index 2(v-1) for +v and
  * 2(v-1)+1 for -v, so the opposite literal is index ^ 1.
  */
+#ifndef _WIN32
+/* -std=c11 is strict ISO C: without this, glibc hides clock_gettime and
+ * CLOCK_MONOTONIC. Must come before any system header. */
+#define _POSIX_C_SOURCE 199309L
+#endif
 #include "walksat.h"
 
 #include <stdlib.h>
