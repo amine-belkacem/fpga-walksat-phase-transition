@@ -4,7 +4,7 @@
 
 A parallel WalkSAT solver in VHDL, and an experimental look at where it breaks down around the 3-SAT phase transition.
 
-> **Work in progress.** Milestone 1 (software reference) is done except for the throughput numbers. The hardware solver comes in milestone 3.
+> **Work in progress.** Milestone 1 (software reference) is done. The hardware solver comes in milestone 3.
 
 ## What this is, and what it is not
 
@@ -25,7 +25,7 @@ The full requirements are in [docs/specification.md](docs/specification.md).
 | Milestone | Content | State |
 |---|---|---|
 | M0 | Tooling: DIMACS I/O, solution checker, reproducible generator, SAT/UNSAT labelling, first cocotb testbench, CI | done |
-| M1 | Software reference: Python WalkSAT (the specification), C WalkSAT (bit-exact), P(SAT) and difficulty curves | done, throughput pending |
+| M1 | Software reference: Python WalkSAT (the specification), C WalkSAT (bit-exact), P(SAT) and difficulty curves, PC throughput | done (Pi 5 pending) |
 | M2 | Cycle-exact C model of the hardware | next |
 | M3 | One walker in VHDL, bit-exact against the model | |
 | M4 | Synthesis, K walkers, resources versus K | |
@@ -54,9 +54,20 @@ I will not read more into it than that. Seitz, Alava and Orponen (2005) report n
 
 On 66 satisfiable instances at n = 200 and α = 4.20 (kept apart from the instances of the main campaign), the median flip count is flat between p = 0.35 and 0.65 within the confidence intervals, and clearly worse above 0.70. I kept p = 0.567, inside the plateau and consistent with the literature (≈ 0.57 in Seitz et al., 0.55 in Hoos's work).
 
-### Throughput
+### Throughput of the software baseline
 
-Not measured yet. My development machine was busy with other jobs when I got there, and a flips-per-second figure taken under load would be wrong. `scripts/bench_throughput.py` is ready and will run on an idle PC and on a Raspberry Pi 5.
+C WalkSAT, single thread, `-O3 -march=native`, p = 0.567, cutoff 10⁷ flips. Every SATLIB instance of the set run 10 times with different seeds; time measured inside the C code (search only). Machine: laptop with an AMD Ryzen 3 7320U (4 cores, 8 threads), Windows 11, on mains power, idle (5 % CPU load checked just before).
+
+| Set | Runs | Solved | Flips/s, median (95 % CI) | Flips/s, IQR | Time to solution, median | 90th percentile |
+|---|---|---|---|---|---|---|
+| uf100-430 | 1 000 | 1 000 | 9.72 M (9.69 to 9.78) | 9.58 to 9.84 M | 0.159 ms | 0.874 ms |
+| uf250-1065 | 1 000 | 1 000 | 9.46 M (9.44 to 9.47) | 9.34 to 9.55 M | 1.51 ms | 11.2 ms |
+
+Flips per second only count runs of at least 10⁴ flips (76 runs for uf100, 597 for uf250), shorter ones are dominated by timer resolution. A second full run gave the same rates within 0.3 %, with identical flip counts in all 2 000 runs: only time varies between runs, the search itself is deterministic.
+
+One thing I learned the hard way: a first rough measurement taken while the machine was busy with other jobs gave about 6 M flips/s, close to 40 % less (and it was a single instance, so only an order of magnitude). That is why the benchmark script records the machine and why I only run it idle.
+
+The same script will run on a Raspberry Pi 5 (Linux, aarch64) as an embedded reference point.
 
 ## How the software reference is built
 
