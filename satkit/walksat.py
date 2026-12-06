@@ -39,6 +39,7 @@ The initial unsat list holds the false clauses in increasing index order.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 from satkit.dimacs import CNF
 
@@ -170,7 +171,11 @@ def walksat(
     max_flips: int,
     noise: float = DEFAULT_NOISE,
     record_trace: bool = False,
+    on_step: Callable[[SearchState, tuple[int, ...], int], None] | None = None,
 ) -> WalkSATResult:
+    """Run WalkSAT. `on_step(state, clause, position)` is called before each
+    flip, with the state not yet modified; the cycle model uses it to price
+    the step without touching the search itself."""
     if max_flips < 0:
         raise ValueError("max_flips must be >= 0")
     rng = XorShift32(seed)
@@ -184,7 +189,10 @@ def walksat(
         r_clause, r_noise, r_choice = rng.next(), rng.next(), rng.next()
         clause = cnf.clauses[state.unsat[scale(r_clause, len(state.unsat))]]
         breaks = [state.break_count(literal) for literal in clause]
-        variable = abs(clause[choose_position(breaks, r_noise, r_choice, p_threshold)])
+        position = choose_position(breaks, r_noise, r_choice, p_threshold)
+        if on_step is not None:
+            on_step(state, clause, position)
+        variable = abs(clause[position])
         state.flip(variable)
         flips += 1
         if record_trace:

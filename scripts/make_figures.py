@@ -182,6 +182,70 @@ def phase_figures() -> None:
     plt.close(fig)
 
 
+HYPOTHETICAL_FMAX_HZ = 100e6  # target R7 of the specification, NOT a measured Fmax
+
+
+def cycle_figures() -> None:
+    path = RESULTS / "cycle_model.csv"
+    if not path.exists():
+        print(f"skip cycle figure: {path.name} missing")
+        return
+    rows = read_rows(path)
+    random_rows = [r for r in rows if r["kind"] == "random" and int(r["flips"]) > 0]
+    groups = defaultdict(list)
+    for r in random_rows:
+        groups[(int(r["n"]), float(r["alpha"]))].append(int(r["search_cycles"]) / int(r["flips"]))
+    sizes = sorted({n for n, _ in groups})
+
+    fig, ax = plt.subplots(figsize=(6.5, 4))
+    print("\nCycle model, version-1 walker: cycles per flip (per-run mean), satisfiable instances")
+    for color, n in zip(SERIES, sizes):
+        alphas = sorted(a for m, a in groups if m == n and len(groups[(m, a)]) >= 10)
+        med, q25, q75 = [], [], []
+        for a in alphas:
+            e, _, _ = bootstrap_quantile_ci(groups[(n, a)])
+            lo, _, _ = bootstrap_quantile_ci(groups[(n, a)], q=0.25)
+            hi, _, _ = bootstrap_quantile_ci(groups[(n, a)], q=0.75)
+            med.append(e), q25.append(lo), q75.append(hi)
+            if a in (3.5, 4.0, 4.26, 4.5):
+                print(f"  n={n} alpha={a:.2f}: {len(groups[(n, a)])} runs, median {e:.1f}, IQR {lo:.1f}-{hi:.1f}")
+        ax.errorbar(alphas, med, yerr=[[m - l for m, l in zip(med, q25)], [h - m for m, h in zip(med, q75)]],
+                    color=color, marker="o", markersize=3.5, linewidth=1.2, capsize=2, label=f"n = {n}")
+    threshold_line(ax)
+    ax.set_xlabel("clauses / variables  α = m / n")
+    ax.set_ylabel("cycles per flip (median, IQR)")
+    ax.set_title("Cycle-exact model of one walker (version 1), up to 50 SAT instances per point", fontsize=10)
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "cycles_per_flip.png")
+    plt.close(fig)
+
+    # SATLIB uf250-1065: same runs as the software benchmark, set side by side.
+    sw_path = RESULTS / "throughput_pc-ryzen3-7320u.csv"
+    satlib = [r for r in rows if r["kind"] == "satlib"]
+    if not satlib or not sw_path.exists():
+        return
+    software = {(r["instance"], r["rep"]): float(r["seconds"]) for r in read_rows(sw_path) if r["set"] == "uf250-1065"}
+    per_flip = [int(r["search_cycles"]) / int(r["flips"]) for r in satlib if int(r["flips"]) > 0]
+    solve_cycles = [int(r["init_cycles"]) + int(r["search_cycles"]) for r in satlib]
+    ratios = []
+    for r in satlib:
+        hw_seconds = (int(r["init_cycles"]) + int(r["search_cycles"])) / HYPOTHETICAL_FMAX_HZ
+        ratios.append(hw_seconds / software[(r["instance"], str(r["rep"]))])
+    c50, clo, chi = bootstrap_quantile_ci(per_flip)
+    s50, _, _ = bootstrap_quantile_ci(solve_cycles)
+    s90, _, _ = bootstrap_quantile_ci(solve_cycles, q=0.9)
+    r50, rlo, rhi = bootstrap_quantile_ci(ratios)
+    load = int(satlib[0]["load_cycles"])
+    print(f"\nuf250-1065, {len(satlib)} runs (same seeds as the software benchmark)")
+    print(f"  cycles per flip: median {c50:.1f} [95% CI {clo:.1f}-{chi:.1f}]")
+    print(f"  cycles to solution (init + search): median {s50:.0f}, 90th percentile {s90:.0f}")
+    print(f"  loading the instance: {load} cycles (excluded, like the software's list building)")
+    print(f"  IF Fmax were {HYPOTHETICAL_FMAX_HZ / 1e6:.0f} MHz (not measured yet): one walker = "
+          f"{HYPOTHETICAL_FMAX_HZ / c50 / 1e6:.2f} M flips/s;")
+    print(f"  run-by-run time ratio walker/PC: median {r50:.2f} [95% CI {rlo:.2f}-{rhi:.2f}]")
+
+
 def throughput_tables() -> None:
     for path in sorted(RESULTS.glob("throughput_*.csv")):
         rows = read_rows(path)
@@ -209,6 +273,7 @@ def main() -> int:
     FIGURES.mkdir(exist_ok=True)
     noise_figure()
     phase_figures()
+    cycle_figures()
     throughput_tables()
     return 0
 

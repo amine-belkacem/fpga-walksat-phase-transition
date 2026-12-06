@@ -4,7 +4,7 @@
 
 A parallel WalkSAT solver in VHDL, and an experimental look at where it breaks down around the 3-SAT phase transition.
 
-> **Work in progress.** Milestone 1 (software reference) is done. The hardware solver comes in milestone 3.
+> **Work in progress.** Milestones 1 (software reference) and 2 (cycle-exact model of the hardware) are done. The VHDL solver comes in milestone 3.
 
 ## What this is, and what it is not
 
@@ -26,8 +26,8 @@ The full requirements are in [docs/specification.md](docs/specification.md).
 |---|---|---|
 | M0 | Tooling: DIMACS I/O, solution checker, reproducible generator, SAT/UNSAT labelling, first cocotb testbench, CI | done |
 | M1 | Software reference: Python WalkSAT (the specification), C WalkSAT (bit-exact), P(SAT) and difficulty curves, PC throughput | done (Pi 5 pending) |
-| M2 | Cycle-exact C model of the hardware | next |
-| M3 | One walker in VHDL, bit-exact against the model | |
+| M2 | Microarchitecture of one walker, cycle-exact model (C, checked against an independent Python model) | done |
+| M3 | One walker in VHDL, bit-exact against the model | next |
 | M4 | Synthesis, K walkers, resources versus K | |
 | M5 | Measurement campaigns | |
 | M6 | Report, v1.0 | |
@@ -69,6 +69,27 @@ One thing I learned the hard way: a first rough measurement taken while the mach
 
 The same script will run on a Raspberry Pi 5 (Linux, aarch64) as an embedded reference point.
 
+## One hardware walker, before writing any VHDL (milestone 2)
+
+The microarchitecture is fixed in [docs/microarchitecture.md](docs/microarchitecture.md): one walker is a state machine over block RAM, with three break units in parallel and no overlap between phases (version 1, plain on purpose). Its cost per flip is a closed formula:
+
+```
+cycles = 7 + max(L0, L1, L2) + 3 × (L_new_true + L_new_false) + R
+```
+
+I implemented the cycle count twice, in two different ways: the C code counts cycles while it executes each flip, `satkit/hwmodel.py` prices each flip from the state before it. They agree on every step of 72 runs; a deliberately wrong removal cost in the C is caught at the first flip. The model mode shares the search code with the timed software solver, and on 3 549 runs it reproduces the flip counts of milestone 1 exactly.
+
+![Cycles per flip](figures/cycles_per_flip.png)
+
+| uf250-1065, 1 000 runs (same seeds as the software benchmark) | |
+|---|---|
+| cycles per flip, median | 58.6 (95 % CI 58.5 to 58.6) |
+| cycles to solution, median / 90th percentile | 832 618 / 6 252 826 |
+| loading the instance (excluded, like the software's list building) | 4 760 cycles |
+| share of the flip loop in the cost | 70 % |
+
+What this means, with a big caveat: **if** the design reached 100 MHz (the target of the specification; the real Fmax comes from Quartus in milestone 4), one walker would make 1.71 M flips/s and take, run by run, 5.5 times as long as one core of my PC (median ratio, 95 % CI 5.48 to 5.51). So hypothesis H1 looks right: a single walker loses, any FPGA advantage has to come from running many walkers. The flip loop is the obvious target for a version 2 (one occurrence per cycle instead of three, about 31 cycles per flip), to be measured once version 1 works.
+
 ## How the software reference is built
 
 - `satkit/walksat.py` is the **specification**. It fixes every degree of freedom WalkSAT normally leaves open, because the C code, the cycle-exact model and the VHDL must all reproduce it bit for bit: one xorshift32 stream (the same as the VHDL), exactly three random draws per flip whatever path the step takes, ties broken by `(r × t) >> 32`, a fixed order of updates to the list of false clauses. Each piece (break counts, flips, the swap-with-last removal) is tested on small formulas worked out by hand in the test comments.
@@ -79,12 +100,13 @@ Making sure the tests can fail: a reversed tie-break in the C code is caught at 
 
 ## Tests
 
-271 tests, run on every push:
+356 tests, run on every push:
 
 - DIMACS parsing, the solution checker, the generator, SAT/UNSAT labelling (milestone 0);
 - the WalkSAT reference, hand-worked cases;
 - C versus Python, flip by flip, on 192 cases;
 - every SATLIB uf20-91 and uf50-218 instance (2 000 in all) solved by the C version and checked;
+- the cycle model: step costs worked out by hand, C against Python on every step of 72 runs;
 - statistics helpers (Wilson interval checked by hand on 5/10, censored medians);
 - the cocotb testbench of the xorshift32 VHDL under GHDL.
 
@@ -102,6 +124,7 @@ python -m pytest -v
 
 python scripts/run_campaign.py noise            # about 4 minutes on 4 cores
 python scripts/run_campaign.py phase            # about 8 minutes on 4 cores
+python scripts/run_cycle_campaign.py            # about 15 seconds
 python scripts/make_figures.py
 ```
 

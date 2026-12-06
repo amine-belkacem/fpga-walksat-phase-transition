@@ -89,18 +89,27 @@ static inline void add_unsat(Solver *s, int32_t c) {
     s->unsat[s->n_unsat++] = c;
 }
 
-static inline void flip(Solver *s, int32_t v) {
+/* Flips v. Returns the number of occurrences walked and, through *removals,
+ * how many clauses left the false list: both feed the cycle model. */
+static inline int32_t flip(Solver *s, int32_t v, int32_t *removals) {
     s->value[v - 1] ^= 1u;
     int32_t new_true = s->value[v - 1] ? 2 * (v - 1) : 2 * (v - 1) + 1;
+    int32_t new_false = new_true ^ 1;
+    int32_t removed = 0;
     for (int32_t i = s->occ_start[new_true]; i < s->occ_start[new_true + 1]; ++i) {
         int32_t c = s->occ[i];
-        if (++s->num_true[c] == 1) remove_unsat(s, c);
+        if (++s->num_true[c] == 1) {
+            remove_unsat(s, c);
+            ++removed;
+        }
     }
-    int32_t new_false = new_true ^ 1;
     for (int32_t i = s->occ_start[new_false]; i < s->occ_start[new_false + 1]; ++i) {
         int32_t c = s->occ[i];
         if (--s->num_true[c] == 0) add_unsat(s, c);
     }
+    *removals = removed;
+    return (s->occ_start[new_true + 1] - s->occ_start[new_true]) +
+           (s->occ_start[new_false + 1] - s->occ_start[new_false]);
 }
 
 /* Builds the occurrence lists and checks the input; this is the "load" phase. */
@@ -151,14 +160,34 @@ static int build(Solver *s, const int32_t *lits, const int32_t *clause_start,
     return 0;
 }
 
-int walksat_solve(const int32_t *lits, const int32_t *clause_start,
-                  int32_t num_vars, int32_t num_clauses,
-                  uint32_t seed, uint64_t max_flips, uint64_t p_threshold,
-                  uint8_t *values_out, int32_t *trace_out,
-                  uint64_t *flips_out, double *seconds_out) {
+/* Cycle costs of the version-1 walker, docs/microarchitecture.md. */
+#define HW_FIXED_STEP_CYCLES 7  /* PICK, CLAUSE, RANGES, BREAK fill (2), CHOOSE, FLIP_RANGE */
+#define HW_CYCLES_PER_OCCURRENCE 3
+#define HW_CYCLES_PER_REMOVAL 1
+#define HW_MAX_VARS 256
+#define HW_MAX_CLAUSES 1280
+
+/*
+ * The search itself, shared by the software solver and the cycle model. With
+ * `model` a compile-time constant, the compiler emits two specialized copies:
+ * the timed software path carries no cycle bookkeeping at all.
+ */
+static inline int solve_impl(const int32_t *lits, const int32_t *clause_start,
+                             int32_t num_vars, int32_t num_clauses,
+                             uint32_t seed, uint64_t max_flips, uint64_t p_threshold,
+                             uint8_t *values_out, int32_t *trace_out,
+                             uint64_t *flips_out, double *seconds_out,
+                             const int model, uint64_t *search_cycles_out,
+                             uint32_t *step_cycles_out) {
     if (!lits || !clause_start || num_vars < 0 || num_clauses < 0 || !values_out ||
         !flips_out || !seconds_out || p_threshold > (1ull << 32))
         return WALKSAT_ERR_ARGUMENT;
+    if (model) {
+        if (!search_cycles_out || num_vars > HW_MAX_VARS || num_clauses > HW_MAX_CLAUSES)
+            return WALKSAT_ERR_ARGUMENT;
+        for (int32_t c = 0; c < num_clauses; ++c)
+            if (clause_start[c + 1] - clause_start[c] != 3) return WALKSAT_ERR_NOT_3SAT;
+    }
 
     Solver s;
     memset(&s, 0, sizeof s);
@@ -188,6 +217,7 @@ int walksat_solve(const int32_t *lits, const int32_t *clause_start,
     }
 
     uint64_t flips = 0;
+    uint64_t search_cycles = 0;
     while (s.n_unsat > 0 && flips < max_flips) {
         uint32_t r_clause = xorshift32(&rng);
         uint32_t r_noise = xorshift32(&rng);
@@ -199,8 +229,13 @@ int walksat_solve(const int32_t *lits, const int32_t *clause_start,
 
         /* break of each literal: its variable's true literal is the opposite one. */
         int32_t best = INT32_MAX;
+        int32_t longest = 0; /* max(L0, L1, L2): the break units run in parallel */
         for (int32_t j = 0; j < len; ++j) {
             int32_t true_lit = lit_index(clause[j]) ^ 1;
+            if (model) {
+                int32_t length = s.occ_start[true_lit + 1] - s.occ_start[true_lit];
+                if (length > longest) longest = length;
+            }
             int32_t b = 0;
             for (int32_t i = s.occ_start[true_lit]; i < s.occ_start[true_lit + 1]; ++i)
                 b += s.num_true[s.occ[i]] == 1;
@@ -220,15 +255,46 @@ int walksat_solve(const int32_t *lits, const int32_t *clause_start,
         }
 
         int32_t v = abs(clause[position]);
-        flip(&s, v);
+        int32_t removals = 0;
+        int32_t occurrences = flip(&s, v, &removals);
+        if (model) {
+            uint32_t cost = (uint32_t)(HW_FIXED_STEP_CYCLES + longest +
+                                       HW_CYCLES_PER_OCCURRENCE * occurrences +
+                                       HW_CYCLES_PER_REMOVAL * removals);
+            search_cycles += cost;
+            if (step_cycles_out) step_cycles_out[flips] = cost;
+        }
         if (trace_out) trace_out[flips] = v;
         ++flips;
     }
 
     *seconds_out = now_seconds() - start;
     *flips_out = flips;
+    if (model) *search_cycles_out = search_cycles;
     memcpy(values_out, s.value, (size_t)num_vars);
     status = s.n_unsat == 0 ? WALKSAT_SOLVED : WALKSAT_NOT_SOLVED;
     free_solver(&s);
     return status;
+}
+
+int walksat_solve(const int32_t *lits, const int32_t *clause_start,
+                  int32_t num_vars, int32_t num_clauses,
+                  uint32_t seed, uint64_t max_flips, uint64_t p_threshold,
+                  uint8_t *values_out, int32_t *trace_out,
+                  uint64_t *flips_out, double *seconds_out) {
+    return solve_impl(lits, clause_start, num_vars, num_clauses, seed, max_flips,
+                      p_threshold, values_out, trace_out, flips_out, seconds_out,
+                      0, NULL, NULL);
+}
+
+int hwmodel_solve(const int32_t *lits, const int32_t *clause_start,
+                  int32_t num_vars, int32_t num_clauses,
+                  uint32_t seed, uint64_t max_flips, uint64_t p_threshold,
+                  uint8_t *values_out, int32_t *trace_out,
+                  uint64_t *flips_out, uint64_t *search_cycles_out,
+                  uint32_t *step_cycles_out) {
+    double unused_seconds = 0.0;
+    return solve_impl(lits, clause_start, num_vars, num_clauses, seed, max_flips,
+                      p_threshold, values_out, trace_out, flips_out, &unused_seconds,
+                      1, search_cycles_out, step_cycles_out);
 }

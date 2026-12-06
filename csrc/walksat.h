@@ -17,12 +17,13 @@
 #define WALKSAT_API __attribute__((visibility("default")))
 #endif
 
-/* Return codes of walksat_solve. */
+/* Return codes of walksat_solve and hwmodel_solve. */
 #define WALKSAT_SOLVED          1
 #define WALKSAT_NOT_SOLVED      0
 #define WALKSAT_ERR_ARGUMENT  (-1)
 #define WALKSAT_ERR_MEMORY    (-2)
 #define WALKSAT_ERR_REPEATED  (-3) /* a clause repeats a variable */
+#define WALKSAT_ERR_NOT_3SAT  (-4) /* cycle model: a clause is not 3 literals */
 
 /*
  * Formula in compressed form: the literals of clause c are
@@ -41,5 +42,20 @@ WALKSAT_API int walksat_solve(const int32_t *lits, const int32_t *clause_start,
                               uint64_t p_threshold,
                               uint8_t *values_out, int32_t *trace_out,
                               uint64_t *flips_out, double *seconds_out);
+
+/*
+ * Cycle-exact model of the version-1 hardware walker (docs/microarchitecture.md).
+ * Same search as walksat_solve, flip for flip; in addition it returns the
+ * cycles of the search (initialization and loading excluded, see
+ * satkit/hwmodel.py for those) and, if step_cycles_out is not NULL, room for
+ * max_flips values, the cost of each flip. 3-SAT only, n <= 256, m <= 1280.
+ */
+WALKSAT_API int hwmodel_solve(const int32_t *lits, const int32_t *clause_start,
+                              int32_t num_vars, int32_t num_clauses,
+                              uint32_t seed, uint64_t max_flips,
+                              uint64_t p_threshold,
+                              uint8_t *values_out, int32_t *trace_out,
+                              uint64_t *flips_out, uint64_t *search_cycles_out,
+                              uint32_t *step_cycles_out);
 
 #endif

@@ -31,7 +31,12 @@ if sys.platform == "win32":
 else:
     CFLAGS.append("-fPIC")
 
-ERRORS = {-1: "invalid argument", -2: "out of memory", -3: "a clause repeats a variable"}
+ERRORS = {
+    -1: "invalid argument",
+    -2: "out of memory",
+    -3: "a clause repeats a variable",
+    -4: "cycle model needs exactly 3 literals per clause",
+}
 
 
 def build_library(force: bool = False) -> Path:
@@ -74,6 +79,12 @@ def _load() -> ctypes.CDLL:
             ctypes.POINTER(ctypes.c_int32),   # trace_out (nullable)
             ctypes.POINTER(ctypes.c_uint64),  # flips_out
             ctypes.POINTER(ctypes.c_double),  # seconds_out
+        ]
+        library.hwmodel_solve.restype = ctypes.c_int
+        library.hwmodel_solve.argtypes = library.walksat_solve.argtypes[:9] + [
+            ctypes.POINTER(ctypes.c_uint64),  # flips_out
+            ctypes.POINTER(ctypes.c_uint64),  # search_cycles_out
+            ctypes.POINTER(ctypes.c_uint32),  # step_cycles_out (nullable)
         ]
         _library = library
     return _library
@@ -152,4 +163,63 @@ def solve(
         values=[bool(x) for x in values[: packed.num_vars]],
         seconds=seconds.value,
         trace=trace[: flips.value].tolist() if trace is not None else None,
+    )
+
+
+@dataclass(frozen=True)
+class CHwModelResult:
+    solved: bool
+    flips: int
+    values: list[bool]
+    search_cycles: int
+    step_cycles: list[int] | None
+    trace: list[int] | None
+
+
+def model_solve(
+    formula: CNF | PackedCNF,
+    seed: int,
+    max_flips: int,
+    noise: float = DEFAULT_NOISE,
+    record_steps: bool = False,
+) -> CHwModelResult:
+    """Cycle-exact model of the version-1 walker (docs/microarchitecture.md).
+
+    Initialization and loading cycles are closed formulas, see satkit.hwmodel.
+    """
+    packed = formula if isinstance(formula, PackedCNF) else PackedCNF.from_cnf(formula)
+    if max_flips < 0:
+        raise ValueError("max_flips must be >= 0")
+    if record_steps and max_flips > 50_000_000:
+        raise ValueError("per-step record of more than 50M flips requested")
+
+    values = np.zeros(max(packed.num_vars, 1), dtype=np.uint8)
+    trace = np.zeros(max_flips, dtype=np.int32) if record_steps else None
+    steps = np.zeros(max_flips, dtype=np.uint32) if record_steps else None
+    flips = ctypes.c_uint64(0)
+    cycles = ctypes.c_uint64(0)
+    status = _load().hwmodel_solve(
+        _ptr(packed.lits, ctypes.c_int32),
+        _ptr(packed.clause_start, ctypes.c_int32),
+        packed.num_vars,
+        packed.num_clauses,
+        seed & 0xFFFFFFFF,
+        max_flips,
+        noise_threshold(noise),
+        _ptr(values, ctypes.c_uint8),
+        _ptr(trace, ctypes.c_int32) if trace is not None else None,
+        ctypes.byref(flips),
+        ctypes.byref(cycles),
+        _ptr(steps, ctypes.c_uint32) if steps is not None else None,
+    )
+    if status < 0:
+        raise RuntimeError(f"hwmodel_solve failed: {ERRORS.get(status, status)}")
+    n = flips.value
+    return CHwModelResult(
+        solved=status == 1,
+        flips=n,
+        values=[bool(x) for x in values[: packed.num_vars]],
+        search_cycles=cycles.value,
+        step_cycles=steps[:n].tolist() if steps is not None else None,
+        trace=trace[:n].tolist() if trace is not None else None,
     )

@@ -35,7 +35,7 @@ jobs:
       # gcc comes with the runner; the C solver is compiled by the tests.
       - name: Fetch SATLIB benchmarks
         run: |
-          python scripts/fetch_satlib.py uf20-91 uf50-218
+          python scripts/fetch_satlib.py uf20-91 uf50-218 uf250-1065
           gcc --version | head -1
 
       # Python tests and cocotb testbenches in one run. A missing simulator
