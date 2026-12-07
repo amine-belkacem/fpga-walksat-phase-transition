@@ -4,7 +4,7 @@
 
 A parallel WalkSAT solver in VHDL, and an experimental look at where it breaks down around the 3-SAT phase transition.
 
-> **Work in progress.** Milestones 1 (software reference) and 2 (cycle-exact model of the hardware) are done. The VHDL solver comes in milestone 3.
+> **Work in progress.** One walker now exists in VHDL and matches the cycle-exact model on 2 000 SATLIB instances (milestone 3). Synthesis and multiple walkers come in milestone 4.
 
 ## What this is, and what it is not
 
@@ -27,8 +27,8 @@ The full requirements are in [docs/specification.md](docs/specification.md).
 | M0 | Tooling: DIMACS I/O, solution checker, reproducible generator, SAT/UNSAT labelling, first cocotb testbench, CI | done |
 | M1 | Software reference: Python WalkSAT (the specification), C WalkSAT (bit-exact), P(SAT) and difficulty curves, PC throughput | done (Pi 5 pending) |
 | M2 | Microarchitecture of one walker, cycle-exact model (C, checked against an independent Python model) | done |
-| M3 | One walker in VHDL, bit-exact against the model | next |
-| M4 | Synthesis, K walkers, resources versus K | |
+| M3 | One walker in VHDL, bit- and cycle-exact against the model | done |
+| M4 | Synthesis, K walkers, resources versus K | next |
 | M5 | Measurement campaigns | |
 | M6 | Report, v1.0 | |
 
@@ -90,6 +90,30 @@ I implemented the cycle count twice, in two different ways: the C code counts cy
 
 What this means, with a big caveat: **if** the design reached 100 MHz (the target of the specification; the real Fmax comes from Quartus in milestone 4), one walker would make 1.71 M flips/s and take, run by run, 5.5 times as long as one core of my PC (median ratio, 95 % CI 5.48 to 5.51). So hypothesis H1 looks right: a single walker loses, any FPGA advantage has to come from running many walkers. The flip loop is the obvious target for a version 2 (one occurrence per cycle instead of three, about 31 cycles per flip), to be measured once version 1 works.
 
+## One walker in VHDL (milestone 3)
+
+[`hw/rtl/walker.vhd`](hw/rtl/walker.vhd) implements the version-1 walker of the microarchitecture document: a state machine in two-process style (one combinational process computes every next value and every memory command, one clocked process registers them), 12 block RAMs (`hw/rtl/bram_sdp.vhd`, inferred as M10K by Quartus) and the xorshift32 generator, which gained a combinational `rnd_next` output so that a draw costs one cycle and no latency.
+
+The cocotb testbench ([`hw/tb/test_walker.py`](hw/tb/test_walker.py)) loads an instance through the walker's loading port, runs it, and compares with the C model:
+
+- the sequence of flipped variables;
+- **the cost of every single flip, in cycles** (the walker pulses `step_end` on the last cycle of each flip);
+- the initialization cycles (n + m + 1) and the total;
+- solved flag, flip count and final assignment, which also goes through the independent checker.
+
+Results:
+
+| Test | Result |
+|---|---|
+| 8 random cases (greedy only, random walk only, seed 0, flip cutoff, n up to 100) | identical, about 650 000 cycles compared |
+| **every SATLIB uf20-91 and uf50-218 instance (2 000)** | **all identical to the model at every flip and every cycle, all solved** ([log summary](results/rtl_satlib_r6.txt)) |
+
+That run took 13 h 45 of simulation (GHDL, about 38 M simulated cycles); CI runs the 8 random cases and 20 instances of each set on every push.
+
+Making sure it can fail: one extra cycle in the BREAK phase is caught at the first flip of the first case (60 cycles instead of 59); a tie-break that always takes the first candidate is caught at flip 19 of the second case. The first case solves in 3 flips without ever meeting a tie, which is why the smoke suite has several regimes rather than one instance.
+
+What this does not show yet: the design has not been synthesized. Whether it fits, at what clock, and how much each walker costs is milestone 4. Until then every time figure in this README stays a cycle count.
+
 ## How the software reference is built
 
 - `satkit/walksat.py` is the **specification**. It fixes every degree of freedom WalkSAT normally leaves open, because the C code, the cycle-exact model and the VHDL must all reproduce it bit for bit: one xorshift32 stream (the same as the VHDL), exactly three random draws per flip whatever path the step takes, ties broken by `(r × t) >> 32`, a fixed order of updates to the list of false clauses. Each piece (break counts, flips, the swap-with-last removal) is tested on small formulas worked out by hand in the test comments.
@@ -100,7 +124,7 @@ Making sure the tests can fail: a reversed tie-break in the C code is caught at 
 
 ## Tests
 
-356 tests, run on every push:
+359 tests, run on every push:
 
 - DIMACS parsing, the solution checker, the generator, SAT/UNSAT labelling (milestone 0);
 - the WalkSAT reference, hand-worked cases;
@@ -108,7 +132,7 @@ Making sure the tests can fail: a reversed tie-break in the C code is caught at 
 - every SATLIB uf20-91 and uf50-218 instance (2 000 in all) solved by the C version and checked;
 - the cycle model: step costs worked out by hand, C against Python on every step of 72 runs;
 - statistics helpers (Wilson interval checked by hand on 5/10, censored medians);
-- the cocotb testbench of the xorshift32 VHDL under GHDL.
+- the cocotb testbenches under GHDL: xorshift32, and the walker against the C model at every flip and every cycle (8 random cases, 20 uf20 and 20 uf50 instances; all 2 000 locally with `WALKER_SATLIB_COUNT=1000`).
 
 Every failure prints `ECHEC` with the obtained and expected values.
 

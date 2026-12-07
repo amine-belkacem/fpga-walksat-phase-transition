@@ -1,0 +1,9 @@
+# Requirement R6 in RTL simulation: every SATLIB uf20-91 and uf50-218 instance
+# command: WALKER_SATLIB_COUNT=1000 python -m pytest tests/test_rtl.py -k satlib
+# simulator: GHDL 6.0.0 (mcode), cocotb 2.1.0, clock period 10 ns in simulation
+# started Sun Dec  6 23:39:31 RST 2026, ended Mon Dec  7 13:24:09 RST 2026
+# each instance: trace, cost of every step, init cycles, total cycles, solved, final assignment compared with the C model; solution re-checked
+54097520.00ns INFO     cocotb.walker                      uf20-91: 1000 instances, all bit- and cycle-exact, all solved
+** TESTS=1 PASS=1 FAIL=0 SKIP=0               54097520.00       13772.99       3927.80  **
+379297950.00ns INFO     cocotb.walker                      uf50-218: 1000 instances, all bit- and cycle-exact, all solved
+** TESTS=1 PASS=1 FAIL=0 SKIP=0              379297950.00       35700.72      10624.38  **

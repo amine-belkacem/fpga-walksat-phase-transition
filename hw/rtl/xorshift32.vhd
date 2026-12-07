@@ -6,6 +6,9 @@
 --
 -- The all-zero state is a fixed point of xorshift (0 stays 0 forever), so a
 -- zero seed is replaced by SAFE_SEED instead of silently freezing the walker.
+--
+-- rnd_next is what the software's next() returns: the walker uses it in the
+-- same cycle it asserts en, so one draw costs one cycle and no latency.
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -21,7 +24,9 @@ entity xorshift32 is
         load    : in  std_logic;                      -- load seed_in (priority over en)
         en      : in  std_logic;                      -- advance one step
         seed_in : in  std_logic_vector(31 downto 0);
-        rnd     : out std_logic_vector(31 downto 0)   -- current state
+        rnd      : out std_logic_vector(31 downto 0);  -- current state
+        rnd_next : out std_logic_vector(31 downto 0)   -- next state, combinational:
+                                                       -- the value next() returns when en = '1'
     );
 end entity xorshift32;
 
@@ -54,5 +59,6 @@ begin
         end if;
     end process;
 
-    rnd <= std_logic_vector(state);
+    rnd      <= std_logic_vector(state);
+    rnd_next <= std_logic_vector(next_state(state));
 end architecture rtl;

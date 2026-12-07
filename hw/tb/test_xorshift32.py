@@ -90,3 +90,21 @@ async def zero_seed_is_replaced(dut):
     await start(dut)
     await load_seed(dut, 0)
     check(int(dut.rnd.value), SAFE_SEED, "graine nulle remplacee")
+
+
+@cocotb.test()
+async def rnd_next_is_the_next_draw(dut):
+    """rnd_next must equal the model's next() of the current state, and become
+    the state after one enabled edge."""
+    await start(dut)
+    await load_seed(dut, 1)
+    check(int(dut.rnd_next.value), 270369, "rnd_next depuis x=1 (calcul a la main)")
+    dut.en.value = 1
+    expected = 1
+    for step in range(200):
+        # One ReadOnly per time step: check both outputs, then move to the edge.
+        await ReadOnly()
+        check(int(dut.rnd.value), expected, f"etat avant le pas {step}")
+        check(int(dut.rnd_next.value), xorshift32(expected), f"rnd_next au pas {step}")
+        await RisingEdge(dut.clk)
+        expected = xorshift32(expected)

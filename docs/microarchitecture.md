@@ -1,5 +1,7 @@
 # Microarchitecture of one walker (version 1)
 
+> Implemented in `hw/rtl/walker.vhd` (milestone 3). The RTL matches this document at every cycle on all 2 000 SATLIB uf20-91 and uf50-218 instances; see the README.
+
 This document fixes what the VHDL of milestone 3 will do, cycle by cycle, before any of it is written. The cycle-exact model (`csrc/walksat.c` in model mode, and `satkit/hwmodel.py` as an independent second implementation) follows it, and the RTL will be compared with the model on cycle counts as well as on flipped variables.
 
 Version 1 is deliberately plain: a finite state machine that finishes one flip before starting the next, with no overlap between phases. It is easy to verify and its cost is known exactly. Overlapping phases (pipelining the flip loop, prefetching the next clause during the flip) is a later optimization that will be measured against this baseline, not assumed.
