@@ -33,6 +33,7 @@ entity walker is
         p_threshold : in unsigned(32 downto 0);           -- random walk iff r_noise < p_threshold
         max_flips   : in unsigned(31 downto 0);
         start       : in std_logic;
+        abort       : in std_logic := '0';            -- back to IDLE now, registers kept
 
         busy   : out std_logic;
         done   : out std_logic;
@@ -75,6 +76,11 @@ architecture rtl of walker is
         s1        : std_logic_vector(2 downto 0);  -- occ_list read in flight
         s2        : std_logic_vector(2 downto 0);  -- num_true read in flight
         breaks    : occ3_t;
+        -- Precomputed during BREAK from the draws, so CHOOSE stays shallow
+        -- (CHOOSE was the critical path of the first synthesis, 67.6 MHz).
+        walk      : std_logic;              -- r_noise < p_threshold
+        pick2     : unsigned(1 downto 0);   -- (r_choice * 2) >> 32
+        pick3     : unsigned(1 downto 0);   -- (r_choice * 3) >> 32
         -- flip phase
         pos       : natural range 0 to 2;
         new_true  : lit_t;
@@ -96,6 +102,7 @@ architecture rtl of walker is
         lits => (others => (others => '0')), br_start => (others => (others => '0')),
         br_len => (others => (others => '0')), max_len => (others => '0'),
         s1 => (others => '0'), s2 => (others => '0'), breaks => (others => (others => '0')),
+        walk => '0', pick2 => (others => '0'), pick3 => (others => '0'),
         pos => 0, new_true => (others => '0'), fl_list => '0', fl_first => '0',
         fl_start => (others => '0'), fl_len => (others => '0'), fl_k => (others => '0'),
         micro => U_A, c => (others => '0'), solved => '0');
@@ -235,9 +242,20 @@ begin
         step_end_c <= '0';
 
         -- Loading port: only meaningful in IDLE/DONE, written to every copy.
-        clause_we <= load_we when load_sel = SEL_CLAUSE else '0';
-        range_we <= load_we when load_sel = SEL_RANGE else '0';
-        occ_we <= load_we when load_sel = SEL_OCC else '0';
+        -- (Plain if statements: Quartus Prime Lite does not accept the
+        -- VHDL-2008 "x <= a when c else b" inside a process, GHDL does.)
+        clause_we <= '0';
+        range_we <= '0';
+        occ_we <= '0';
+        if load_sel = SEL_CLAUSE then
+            clause_we <= load_we;
+        end if;
+        if load_sel = SEL_RANGE then
+            range_we <= load_we;
+        end if;
+        if load_sel = SEL_OCC then
+            occ_we <= load_we;
+        end if;
         clause_waddr <= load_addr(CLAUSE_W - 1 downto 0);
 
         if r.state /= S_IDLE and r.state /= S_DONE then
@@ -301,7 +319,9 @@ begin
                 if r.cnt = resize(r.m_clauses, r.cnt'length) then
                     init_end_c <= '1';
                     if n_next = 0 or r.max_fl = 0 then
-                        v.solved := '1' when n_next = 0 else '0';
+                        if n_next = 0 then
+                            v.solved := '1';
+                        end if;
                         v.state := S_DONE;
                     else
                         v.state := S_PICK;
@@ -351,6 +371,14 @@ begin
                         end if;
                     end loop;
                     v.max_len := best;
+                    -- r_noise and r_choice are registered since CLAUSE/RANGES.
+                    if resize(r.r_noise, 33) < r.p_thr then
+                        v.walk := '1';
+                    else
+                        v.walk := '0';
+                    end if;
+                    v.pick2 := resize(scale(r.r_choice, to_unsigned(2, 2)), 2);
+                    v.pick3 := resize(scale(r.r_choice, to_unsigned(3, 2)), 2);
                 end if;
                 for j in 0 to 2 loop
                     if r.cnt = 0 then
@@ -362,7 +390,11 @@ begin
                     end if;
                     -- stage 0: issue occ_list read for entry cnt
                     occ_raddr(j) <= start_j + resize(r.cnt, OCC_W);
-                    v.s1(j) := '1' when resize(r.cnt, OCC_W + 1) < resize(len_j, OCC_W + 1) else '0';
+                    if resize(r.cnt, OCC_W + 1) < resize(len_j, OCC_W + 1) then
+                        v.s1(j) := '1';
+                    else
+                        v.s1(j) := '0';
+                    end if;
                     -- stage 1: occ data back, read its num_true
                     nt_raddr(j) <= unsigned(occ_rdata(j));
                     v.s2(j) := r.s1(j);
@@ -385,8 +417,8 @@ begin
                         best := r.breaks(j);
                     end if;
                 end loop;
-                if best /= 0 and resize(r.r_noise, 33) < r.p_thr then
-                    v.pos := to_integer(scale(r.r_choice, to_unsigned(3, 2)));
+                if best /= 0 and r.walk = '1' then
+                    v.pos := to_integer(r.pick3);
                 else
                     mask := (others => '0');
                     n_cand := (others => '0');
@@ -396,7 +428,12 @@ begin
                             n_cand := n_cand + 1;
                         end if;
                     end loop;
-                    pick := resize(scale(r.r_choice, n_cand), 2);
+                    -- (r_choice * n_cand) >> 32, with n_cand in 1..3: 0, pick2 or pick3.
+                    case to_integer(n_cand) is
+                        when 2 => pick := r.pick2;
+                        when 3 => pick := r.pick3;
+                        when others => pick := (others => '0');
+                    end case;
                     seen := 0;
                     for j in 0 to 2 loop
                         if mask(j) = '1' then
@@ -495,7 +532,9 @@ begin
                     else
                         step_end_c <= '1';
                         if n_next = 0 or r.flips = r.max_fl then
-                            v.solved := '1' when n_next = 0 else '0';
+                            if n_next = 0 then
+                            v.solved := '1';
+                        end if;
                             v.state := S_DONE;
                         else
                             v.state := S_PICK;
@@ -503,6 +542,14 @@ begin
                     end if;
                 end if;
         end case;
+
+        -- abort: used by the portfolio to stop the walkers that lost, so the
+        -- next instance can be loaded while nobody reads the memories. The
+        -- registers (flips, cycles, assignment) are kept for the readout.
+        if abort = '1' and r.state /= S_IDLE then
+            v := r;
+            v.state := S_IDLE;
+        end if;
 
         rin <= v;
     end process;

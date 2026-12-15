@@ -90,7 +90,7 @@ init_cycles = n + m + 1
 
 Writing the read-only memories through a 1-word-per-cycle interface: m clause words, 2n range words and 3m list words, written to the three copies in parallel, so `4m + 2n` cycles. Software spends the equivalent time building its occurrence lists, which is also excluded from its timer (see `csrc/walksat.h`), so the comparison stays like for like.
 
-## Memory estimate per walker (to be checked by Quartus in milestone 4)
+## Memory estimate per walker (checked by Quartus in milestone 4)
 
 M10K blocks hold 10 240 bits, in shapes from 8K × 1 to 256 × 40. For n = 256 and m = 1 280:
 
@@ -105,3 +105,12 @@ M10K blocks hold 10 240 bits, in shapes from 8K × 1 to 256 × 40. For n = 256 a
 | **Total** | | | **39** |
 
 The 5CSEMA5 has 397 M10K, so about 10 walkers if nothing is shared. The read-only memories (30 of the 39 blocks) can be shared by two walkers through the two ports, giving about 24 blocks per walker and room for about 16 walkers. These are estimates from block shapes; Quartus may pack differently, and logic (ALMs) or routing may run out first. Milestone 4 measures it.
+
+Measured in milestone 4 (Quartus Prime Lite 25.1, 5CSEMA5F31C6): one walker uses exactly 39 M10K, as estimated, and the portfolio uses 39 × K with nothing added by the arbiter. Ten walkers take 390 of the 397 blocks and still fit; memory runs out long before logic (44 % of the ALMs at K = 10). Sharing the read-only memories between pairs of walkers is therefore the way to go beyond ten, not logic optimisation.
+
+## Timing (milestone 4)
+
+The first synthesis of the walker reached only 67.6 MHz (slow 85 °C model). The critical path went from the break counts to the chosen position in the CHOOSE phase: compare the three breaks, decide between random walk and greedy (a 33-bit comparison of the noise draw), scale the choice draw by the number of tied candidates (a multiplication), and select. The decision and the two possible scalings (by 2 and by 3 candidates) only depend on draws that are known since the BREAK phase, so I now compute them there, in the cycles where the break units are busy anyway, and keep them in three small registers (`walk`, `pick2`, `pick3`). CHOOSE is left with the comparison of the breaks and a 4-way multiplexer. The cycle count does not change, and the RTL tests still match the model at every cycle. Fmax went to 100.5 MHz.
+
+The critical path is now the PICK phase: the next xorshift32 state is multiplied by the number of false clauses, and the top bits address `unsat_list`. It is the same path, inside one of the walkers, for every K from 1 to 10; the arbiter never shows up. The spread of Fmax across K (92.3 to 101.6 MHz) is the fitter placing that same path differently, with one fitter seed per design. If a higher clock is ever needed, registering the product costs one cycle per flip (about 2 % at 58.6 cycles per flip), which is a trade to measure, not to assume.
+

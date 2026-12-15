@@ -246,6 +246,53 @@ def cycle_figures() -> None:
     print(f"  run-by-run time ratio walker/PC: median {r50:.2f} [95% CI {rlo:.2f}-{rhi:.2f}]")
 
 
+def synthesis_figure() -> None:
+    path = RESULTS / "synthesis.csv"
+    if not path.exists():
+        print(f"skip synthesis figure: {path.name} missing")
+        return
+    rows = [r for r in read_rows(path) if r["design"].startswith("solver_top") and r["fmax_mhz"]]
+    walker = [r for r in read_rows(path) if r["design"] == "walker"]
+    if walker:
+        w = walker[0]
+        print(f"\nOne walker alone: {w['alm']} ALM, {w['m10k']} M10K, {w['dsp']} DSP, "
+              f"Fmax {w['fmax_mhz']} MHz (slow 85C), setup slack at 10 ns {w['setup_slack_ns']} ns")
+    if not rows:
+        return
+    rows.sort(key=lambda r: int(r["k"]))
+    ks = [int(r["k"]) for r in rows]
+    alm_pct = [100 * int(r["alm"]) / int(r["alm_total"]) for r in rows]
+    m10k_pct = [100 * int(r["m10k"]) / int(r["m10k_total"]) for r in rows]
+    fmax = [float(r["fmax_mhz"]) for r in rows]
+    print("\nPortfolio of K walkers on 5CSEMA5F31C6")
+    print(f"{'K':>3} {'ALM':>7} {'ALM %':>6} {'M10K':>5} {'M10K %':>7} {'DSP':>4} {'Fmax MHz':>9}")
+    for r, a, b in zip(rows, alm_pct, m10k_pct):
+        print(f"{r['k']:>3} {r['alm']:>7} {a:6.1f} {r['m10k']:>5} {b:7.1f} {r['dsp']:>4} {float(r['fmax_mhz']):9.2f}")
+
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 3.8))
+    left.plot(ks, m10k_pct, color=TEAL, marker="o", label="M10K blocks")
+    left.plot(ks, alm_pct, color=VIOLET, marker="s", label="ALMs")
+    for x, y in zip(ks, m10k_pct):
+        left.annotate(f"{y:.0f} %", (x, y), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8)
+    left.axhline(100, color=GREY, linestyle="--", linewidth=1)
+    left.set_xlabel("walkers K")
+    left.set_ylabel("share of the device (%)")
+    left.set_title("Resources, Cyclone V 5CSEMA5", fontsize=10)
+    left.legend(loc="upper left")
+    right.plot(ks, fmax, color=TEAL, marker="o")
+    for x, y in zip(ks, fmax):
+        right.annotate(f"{y:.1f}", (x, y), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8)
+    right.set_xlabel("walkers K")
+    right.set_ylabel("Fmax, slow 85 °C model (MHz)")
+    right.set_title("Clock frequency after place and route", fontsize=10)
+    right.set_ylim(0, max(fmax) * 1.25)
+    for ax in (left, right):
+        ax.set_xticks(ks)
+    fig.tight_layout()
+    fig.savefig(FIGURES / "resources_vs_k.png")
+    plt.close(fig)
+
+
 def throughput_tables() -> None:
     for path in sorted(RESULTS.glob("throughput_*.csv")):
         rows = read_rows(path)
@@ -274,6 +321,7 @@ def main() -> int:
     noise_figure()
     phase_figures()
     cycle_figures()
+    synthesis_figure()
     throughput_tables()
     return 0
 

@@ -20,7 +20,7 @@ BUILD = ROOT / "build" / "sim"
 
 
 def run_cocotb(toplevel: str, sources: list[str], test_module: str, env: dict[str, str] | None = None,
-               build_name: str | None = None) -> None:
+               build_name: str | None = None, parameters: dict[str, int] | None = None) -> None:
     if shutil.which("ghdl") is None:
         pytest.fail("ECHEC: ghdl introuvable dans le PATH (voir README, section Setup)")
 
@@ -33,6 +33,7 @@ def run_cocotb(toplevel: str, sources: list[str], test_module: str, env: dict[st
         hdl_toplevel=toplevel,
         build_dir=build_dir,
         build_args=["--std=08"],
+        parameters=parameters or {},
         always=True,
     )
     # GHDL looks for the compiled library in the current directory, so the
@@ -47,6 +48,7 @@ def run_cocotb(toplevel: str, sources: list[str], test_module: str, env: dict[st
         build_dir=build_dir,
         test_args=["--std=08"],
         extra_env=env or {},
+        parameters=parameters or {},
     )
     # runner.test() raises on simulator errors; failed cocotb tests are reported
     # in the results file, which get_results turns into counts.
@@ -82,3 +84,10 @@ def test_walker_satlib_rtl(name):
     run_cocotb("walker", WALKER_SOURCES, "test_walker",
                env={"WALKER_SUITE": "satlib", "WALKER_SET": name, "WALKER_COUNT": SATLIB_COUNT},
                build_name=f"walker_{name}")
+
+
+@pytest.mark.rtl
+@pytest.mark.parametrize("k", [1, 2, 4])
+def test_solver_top_rtl(k):
+    run_cocotb("solver_top", WALKER_SOURCES + ["solver_top.vhd"], "test_solver_top",
+               env={"SOLVER_K": str(k)}, build_name=f"solver_top_k{k}", parameters={"K": k})
